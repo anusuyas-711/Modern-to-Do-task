@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tasks: To-Do List</title>
+<meta name="claude:search" content="A to-do list app for adding, editing, completing and filtering tasks with priorities and due dates. A clean single-column task manager with a progress bar, search and light and dark themes.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1fb;--card:#fff;--ink:#181b34;--muted:#646a8a;--line:#dde1f2;--accent:#3b42e0;--high:#d92d55;--med:#b86e00;--low:#0f8a6a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111327;--card:#1b1e3a;--ink:#eceeff;--muted:#a2a7cb;--line:#30345c;--accent:#8c92ff;--high:#ff7b98;--med:#ffba52;--low:#4fd6b0;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111327;--card:#1b1e3a;--ink:#eceeff;--muted:#a2a7cb;--line:#30345c;--accent:#8c92ff;--high:#ff7b98;--med:#ffba52;--low:#4fd6b0;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:32px 16px}
+h1{font-size:clamp(2.6rem,12vw,4.2rem);font-weight:800;line-height:1;margin:0;letter-spacing:-.03em}
+p{color:var(--muted);margin:8px 0}
+.bar{height:10px;background:var(--line);border-radius:9px;overflow:hidden;margin:16px 0 24px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+form .full{grid-column:1/-1}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin:24px 0 12px}
+.tools input{flex:1 1 100%}
+.tools [aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+ul{list-style:none;padding:0;margin:0;background:var(--card);border-radius:16px;overflow:hidden}
+li{display:flex;gap:12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
+li:last-child{border:0}
+li input{width:22px;height:22px;accent-color:var(--accent);flex:none}
+.info{flex:1;min-width:0;overflow-wrap:anywhere}
+.info small{display:block;color:var(--muted)}
+.done .title{text-decoration:line-through;color:var(--muted)}
+.High b{color:var(--high)}.Medium b{color:var(--med)}.Low b{color:var(--low)}
+li button{border:0;padding:4px 6px;color:var(--muted)}
+.empty{justify-content:center;color:var(--muted);padding:36px}
+.late small{color:var(--high);font-weight:600}
+.foot{flex-wrap:wrap;gap:8px;display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+</style>
+</head>
+<body>
+<main>
+<h1>Tasks</h1>
+<p id="summary"></p>
+<div class="bar"><i id="progress"></i></div>
+
+<form id="form">
+  <input class="full" id="text" placeholder="What needs doing?" aria-label="Task" required maxlength="200">
+  <select id="priority" aria-label="Priority"><option>Low</option><option selected>Medium</option><option>High</option></select>
+  <input type="date" id="due" aria-label="Due date">
+  <select class="full" id="category" aria-label="Category"><option>Personal</option><option>Work</option><option>Study</option><option>Shopping</option></select>
+  <button class="primary full" id="save">Add task</button>
+</form>
+
+<div class="tools">
+  <input id="search" type="search" placeholder="Search tasks" aria-label="Search tasks">
+  <button data-f="all" aria-pressed="true">All</button>
+  <button data-f="active" aria-pressed="false">Active</button>
+  <button data-f="done" aria-pressed="false">Done</button>
+  <select id="sort" aria-label="Sort tasks"><option value="new">Newest first</option><option value="due">By due date</option><option value="priority">By priority</option></select>
+</div>
+<ul id="list"></ul>
+<p id="toast" role="status" hidden>Task deleted. <button id="undo">Undo</button></p>
+<div class="foot"><button id="clear">Clear completed</button><button id="export">Download backup</button><button id="theme">Switch theme</button></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let tasks = [], filter = 'all', editing = null, removed = null;
+const rank = { High: 0, Medium: 1, Low: 2 };
+const today = () => new Date().toLocaleDateString('en-CA');
+try { tasks = JSON.parse(localStorage.getItem('tasks')) || []; } catch (e) {}
+
+function save() {
+  try { localStorage.setItem('tasks', JSON.stringify(tasks)); } catch (e) {}
+  render();
+}
+
+function el(tag, props) { return Object.assign(document.createElement(tag), props); }
+
+function render() {
+  const q = $('search').value.toLowerCase();
+  const shown = tasks.filter(t =>
+    (filter === 'all' || (filter === 'done') === t.done) && t.text.toLowerCase().includes(q));
+  if ($('sort').value === 'due') shown.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+  if ($('sort').value === 'priority') shown.sort((a, b) => rank[a.priority] - rank[b.priority]);
+
+  $('list').replaceChildren(...shown.map(t => {
+    const li = el('li', { className: t.priority + (t.done ? ' done' : '') + (!t.done && t.due && t.due < today() ? ' late' : '') });
+    const box = el('input', { type: 'checkbox', checked: t.done, ariaLabel: 'Complete ' + t.text });
+    box.onchange = () => { t.done = box.checked; save(); };
+
+    const info = el('div', { className: 'info' });
+    const meta = el('small');
+    meta.append(el('b', { textContent: t.priority }), ', ' + (t.category || 'Personal'), t.due ? ', due ' + t.due : '', !t.done && t.due && t.due < today() ? ' (overdue)' : '');
+    info.append(el('span', { className: 'title', textContent: t.text }), meta);
+
+    const edit = el('button', { textContent: 'Edit' });
+    edit.onclick = () => {
+      editing = t.id;
+      $('text').value = t.text; $('priority').value = t.priority; $('due').value = t.due;
+      $('category').value = t.category || 'Personal';
+      $('save').textContent = 'Save changes';
+      $('text').focus();
+    };
+    const del = el('button', { textContent: '✕', ariaLabel: 'Delete ' + t.text });
+    del.onclick = () => {
+      removed = t;
+      $('toast').hidden = false;
+      tasks = tasks.filter(x => x.id !== t.id);
+      if (editing === t.id) resetForm();
+      save();
+    };
+    li.append(box, info, edit, del);
+    return li;
+  }));
+
+  if (!shown.length) $('list').append(el('li', {
+    className: 'empty',
+    textContent: tasks.length ? 'No tasks match this view.' : 'No tasks yet. Add your first one above.'
+  }));
+
+  const done = tasks.filter(t => t.done).length;
+  $('summary').textContent = `${done} of ${tasks.length} completed`;
+  $('progress').style.width = (tasks.length ? done / tasks.length * 100 : 0) + '%';
+}
+
+function resetForm() {
+  editing = null;
+  $('form').reset();
+  $('save').textContent = 'Add task';
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const data = { text: $('text').value.trim(), priority: $('priority').value, due: $('due').value, category: $('category').value };
+  if (!data.text) return;
+  if (editing) Object.assign(tasks.find(t => t.id === editing), data);
+  else tasks.unshift({ id: Date.now(), done: false, ...data });
+  resetForm();
+  save();
+};
+
+$('search').oninput = render;
+$('sort').onchange = render;
+$('undo').onclick = () => {
+  if (removed) tasks.push(removed);
+  tasks.sort((a, b) => b.id - a.id);
+  removed = null;
+  $('toast').hidden = true;
+  save();
+};
+$('export').onclick = async () => {
+  const data = JSON.stringify(tasks, null, 2);
+  const downloads = window.claude?.use ? await window.claude.use('downloads') : null;
+  if (downloads) {
+    try { await downloads.save({ filename: 'tasks.json', data }); } catch (e) {}
+  } else {
+    el('a', { href: 'data:application/json,' + encodeURIComponent(data), download: 'tasks.json' }).click();
+  }
+};
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+  filter = b.dataset.f;
+  document.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+});
+$('clear').onclick = () => {
+  tasks = tasks.filter(t => !t.done);
+  if (!tasks.some(t => t.id === editing)) resetForm();
+  save();
+};
+$('theme').onclick = () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = dark ? 'light' : 'dark';
+};
+render();
+</script>
+</body>
+</html>
